@@ -12,8 +12,9 @@ mkdir -p logs
 ACCOUNT="${ACCOUNT:-gpu-l40-socialrl}"
 PARTITION="${PARTITION:-gpu-l40}"
 GPUS="${GPUS:-2}"
-CPUS="${CPUS:-32}"
-MEM="${MEM:-256G}"
+# 16 CPUs / 128G avoids AssocGrpCpuLimit when the account is busy (32/256G matched the clean ladder).
+CPUS="${CPUS:-16}"
+MEM="${MEM:-128G}"
 
 submit_one() {
     local world="$1" oracle="$2" planted="$3" dep="${4:-}"
