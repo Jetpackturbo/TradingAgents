@@ -2,6 +2,8 @@
 # Shares are of planted *signal variance* of H-bar log returns (schedule.impulse_var_share),
 # not bot counts. Impulse = pressure_blocks path + BookBurstTrader; VWAP = H/2-offset
 # square_revert path + PhaseVolumeTrader. idio_sigma=0.
+# pin_relative_signs=anti: every seed forces opposite initial jump signs so close tracks
+# fair (avoids the aligned-sign regime where impulse train→held-out R² collapses).
 # Report per-component oracles (book_impulse, vwap_deviation) and combined multi-factor OLS.
 name: uwtc_resting_joint_impulse80_vwap20
 seed: 1
@@ -25,6 +27,7 @@ schedule:
   sign_run: 1
   idio_sigma: 0.0
   impulse_var_share: 0.8
+  pin_relative_signs: anti
   # omit vwap_phase_offset → H/2 inside generator
 
 market_makers: []

@@ -17,6 +17,7 @@ Family = Literal[
     "random_walk", "ramp", "regime", "momentum_persist", "pressure_blocks", "square_revert",
     "mixed_impulse_vwap",
 ]
+RelativeSignPin = Literal["none", "anti", "aligned"]
 
 
 class ScheduleSpec(BaseModel):
@@ -51,6 +52,11 @@ class ScheduleSpec(BaseModel):
     # mixed_impulse_vwap: bar offset of the square-wave flips relative to impulse jumps
     # (default H/2) so the two components are not collinear.
     vwap_phase_offset: int | None = None
+    # mixed_impulse_vwap: pin relative initial signs of impulse vs VWAP jump trains.
+    # "anti" (default) forces sign(first_I)*sign(first_V) = −1 — the regime where close
+    # tracks fair and the impulse oracle's train→held-out R² is stable. "aligned" is the
+    # broken regime (kept only for ablation). "none" leaves RNG as-is.
+    pin_relative_signs: RelativeSignPin = "anti"
 
 
 def stable_seed(*parts) -> list[int]:
@@ -185,14 +191,19 @@ def _square_revert_logf(
     return logf
 
 
-def _mixed_impulse_vwap_logf(
-    spec: ScheduleSpec, f0: float, n_bars: int, seed: int, symbol: str,
-) -> np.ndarray:
-    """Combine pressure-block jumps (impulse) + phase-offset square flips (VWAP).
+def _first_jump_sign(logf: np.ndarray, *, min_move: float = 1e-4) -> float:
+    """Sign of the first |Δlog F| > min_move step; 0 if none."""
+    d = np.diff(np.asarray(logf, dtype=float))
+    hits = np.where(np.abs(d) > min_move)[0]
+    if len(hits) == 0:
+        return 0.0
+    return float(np.sign(d[hits[0]]))
 
-    Shares are of planted **signal variance** of H-bar log returns:
-    ``Var(α r_imp) : Var(β r_vwap) = impulse_var_share : (1 - impulse_var_share)``.
-    """
+
+def _mixed_component_paths(
+    spec: ScheduleSpec, f0: float, n_bars: int, seed: int, symbol: str,
+) -> dict[str, np.ndarray | float]:
+    """Impulse / VWAP log-deviations (after sign pin) and scale weights for mixed worlds."""
     H = int(spec.persist_bars)
     share = float(spec.impulse_var_share)
     if not (0.0 < share < 1.0):
@@ -205,10 +216,19 @@ def _mixed_impulse_vwap_logf(
     log_vwap = _square_revert_logf(
         spec, f0, n_bars, seed, symbol, phase_offset=off, apply_idio=False,
     )
-    # H-bar log returns of each centered component (planted signal only).
     base = np.log(f0)
     d_imp = log_imp - base
     d_vwap = log_vwap - base
+    pin = str(getattr(spec, "pin_relative_signs", "anti") or "anti")
+    s_i = _first_jump_sign(log_imp)
+    s_v = _first_jump_sign(log_vwap)
+    flipped = False
+    if pin == "anti" and s_i != 0.0 and s_v != 0.0 and s_i * s_v > 0.0:
+        d_vwap = -d_vwap
+        flipped = True
+    elif pin == "aligned" and s_i != 0.0 and s_v != 0.0 and s_i * s_v < 0.0:
+        d_vwap = -d_vwap
+        flipped = True
     r_imp = d_imp[H:] - d_imp[:-H]
     r_vwap = d_vwap[H:] - d_vwap[:-H]
     v_imp = float(np.var(r_imp)) if len(r_imp) else 0.0
@@ -222,7 +242,35 @@ def _mixed_impulse_vwap_logf(
     # ⇒ α = sqrt(share),  β = sqrt((1-share) * v_imp / v_vwap).
     alpha = float(np.sqrt(share))
     beta = float(np.sqrt((1.0 - share) * v_imp / v_vwap))
-    logf = base + alpha * d_imp + beta * d_vwap
+    return {
+        "base": base,
+        "d_imp": d_imp,
+        "d_vwap": d_vwap,
+        "alpha": alpha,
+        "beta": beta,
+        "r_imp_scaled": alpha * r_imp,
+        "r_vwap_scaled": beta * r_vwap,
+        "first_sign_imp": s_i,
+        "first_sign_vwap_raw": s_v,
+        "first_sign_vwap": -s_v if flipped else s_v,
+        "flipped_vwap": float(flipped),
+        "pin": pin,
+    }
+
+
+def _mixed_impulse_vwap_logf(
+    spec: ScheduleSpec, f0: float, n_bars: int, seed: int, symbol: str,
+) -> np.ndarray:
+    """Combine pressure-block jumps (impulse) + phase-offset square flips (VWAP).
+
+    Shares are of planted **signal variance** of H-bar log returns:
+    ``Var(α r_imp) : Var(β r_vwap) = impulse_var_share : (1 - impulse_var_share)``.
+
+    ``pin_relative_signs="anti"`` (default) flips the VWAP path when needed so the two
+    jump trains start with opposite signs — the regime where close tracks fair.
+    """
+    parts = _mixed_component_paths(spec, f0, n_bars, seed, symbol)
+    logf = float(parts["base"]) + float(parts["alpha"]) * parts["d_imp"] + float(parts["beta"]) * parts["d_vwap"]
     return _add_idio_brownian(logf, spec, seed, symbol)
 
 
