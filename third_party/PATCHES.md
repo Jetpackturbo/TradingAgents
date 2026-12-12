@@ -53,13 +53,21 @@ CWD without `./data`. QuantEvolver's own tests still pass (3/3).
 
 All additive; the default `reward_impl: quant_evolver` path is unchanged.
 
+### Prompt hygiene (blind / hint-free testing)
+
+- `quant_evolver/rft/prompts.py`: Task-context lines omit empty `family` / `seed_name` and omit
+  default “Design hint” text in `ocd` when `mutation_hints` is empty. Seeded modes may still pass
+  revealing scenario/hint strings (intentional for `seeded_ocd`); blind configs must not.
+
 - `quant_evolver/rft/gt_reward.py` (new): `GroundTruthReward`, a verl `reward_fn(data, return_dict)` with the
   same contract as `QuantRewardBridge`. It decodes each response (attention-mask aware), extracts the DSL
   expression with QuantEvolver's own `extract_expr`, and calls an external evaluator
   `ev(expr, start_date, end_date) -> dict | None`. The reward placed on the last response token is the evaluator's
-  **proxy** (train-split RankIC); invalid expressions get `invalid_score` (-1). `reward_extra_info` logs
-  `proxy, proxy_se, gold, gold_se, mispricing_corr, valid` per rollout so the proxy/gold gap can be tracked
-  during training without ever being rewarded on gold. `load_evaluator("module:factory", kwargs)` builds it.
+  **proxy** (train-split metric from the evaluator); invalid expressions get `invalid_score` (-1).
+  `reward_extra_info` logs `proxy, proxy_se, gold, gold_se, mispricing_corr, valid` per rollout, plus
+  optional return-prediction fields (`train_r2`, `heldout_r2`, `train_spearman_r`, `heldout_spearman_r`,
+  `train_direction_acc`, `heldout_direction_acc`, `ols_a`, `ols_b`) when the evaluator provides them.
+  Held-out (`gold`) is never used for the update. `load_evaluator("module:factory", kwargs)` builds it.
 - `quant_evolver/rft/config.py`: three new `RFTConfig` fields, `reward_impl` (`quant_evolver` | `ground_truth`),
   `reward_evaluator` (default `synth_eval.evaluator:build_evaluator`), `reward_kwargs`.
 - `quant_evolver/rft/verl_main.py`: the reward construction moved into `build_reward_fn(rft, tokenizer)`, which
@@ -79,4 +87,7 @@ resolved config that keeps `reward_impl: ground_truth` and the evaluator kwargs.
   an OmegaConf dotlist after the built-in overrides, e.g. `["ray_init.num_cpus=16"]` so Ray respects the Slurm
   CPU allocation.
 
-Not yet run on GPUs from this machine: verify on the first Hyak job (`scripts/hyak/`).
+- `build_verl_config` now starts from the installed verl's own `trainer/config/ppo_trainer.yaml`, then merges
+  `configs/verl_ppo_trainer_base.yaml` and the overrides on top. The bundled base predates verl 0.4.1 and lacked
+  42 keys it reads (e.g. `trainer.profile_steps`, the `profiler` and `actor.policy_loss` blocks), so `fit()` crashed
+  with `ConfigAttributeError` on step 0. Checked on the drift run config: every value the old path set is unchanged.

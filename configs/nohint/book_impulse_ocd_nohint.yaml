@@ -1,0 +1,56 @@
+rft:
+  backend: pure_verl
+  mode: ocd
+  reward_kind: direction
+  single_asset_symbol: S00
+  bar_minutes: 5
+  horizon_bars: 6
+  data_dir: /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/worlds/uwtc_resting_book_impulse/train/data
+  reward_impl: ground_truth
+  reward_evaluator: synth_eval.single_asset:build_direction_evaluator
+  reward_kwargs:
+    train_dir: /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/worlds/uwtc_resting_book_impulse/train
+    gold_dirs:
+    - /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/worlds/uwtc_resting_book_impulse/gold/seed_1000
+    - /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/worlds/uwtc_resting_book_impulse/gold/seed_1001
+    - /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/worlds/uwtc_resting_book_impulse/gold/seed_1002
+    - /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/worlds/uwtc_resting_book_impulse/gold/seed_1003
+    - /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/worlds/uwtc_resting_book_impulse/gold/seed_1004
+    - /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/worlds/uwtc_resting_book_impulse/gold/seed_1005
+    - /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/worlds/uwtc_resting_book_impulse/gold/seed_1006
+    - /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/worlds/uwtc_resting_book_impulse/gold/seed_1007
+    symbol: S00
+    bar_minutes: 5
+    horizon_bars: 6
+    warmup_days: 1.0
+    n_boot: 200
+  reward_workers: 16
+  experiment_name: uwtc_resting_book_impulse_nohint_leakcheck
+  project_name: trading_agents_book_nohint
+  output_dir: /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/hyak/uwtc_resting_book_impulse_nohint_leakcheck/generated_factors
+  run_root: /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/hyak/uwtc_resting_book_impulse_nohint_leakcheck
+  task_bank_path: /mmfs1/gscratch/socialrl/jackpli/TradingAgents/runs/hyak/uwtc_resting_book_impulse_nohint_leakcheck/task_bank.yaml
+  task_sampler_seed: 0
+  model_path: /gscratch/socialrl/jackpli/models/Qwen3-1.7B
+  n_gpus: 4
+  total_epochs: 1
+  train_batch_size: 32
+  rollout_n: 8
+  train_prompt_rows: 1920
+  val_prompt_rows: 32
+  val_n: 1
+  save_freq: -1
+  test_freq: -1
+  max_prompt_length: 3000
+  max_response_length: 256
+  max_model_len: 4096
+  gpu_memory_utilization: 0.6
+  temperature: 1.0
+  lr: 1e-6
+  relative_reward: false
+  diversity_reward: false
+  residual_response_reward: false
+  xsec_behavior_diversity: false
+  extra_overrides:
+  - data.seed=0
+  - ray_init.num_cpus=16

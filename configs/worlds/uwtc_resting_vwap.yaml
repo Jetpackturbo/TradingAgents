@@ -1,0 +1,65 @@
+# VWAP MEAN-REVERSION (single stock): fair F is a square wave of period 2H
+# (H=persist_bars=30 = evaluator horizon). Each plateau ends with a flip of ~50bps+.
+# PhaseVolumeTrader dumps extra size in the last half of each plateau so DSL vwap(W)
+# lags the current level. Oracle: neg(sub(last(close(1)), vwap(7))).
+# Matching-window momentum is anti-aligned (points with the last flip, not the next).
+name: uwtc_resting_vwap
+seed: 1
+n_symbols: 1
+symbol_prefix: S
+price_min: 50.0
+price_max: 50.0
+days: 5
+bars_per_day: 1440
+bar_ms: 1000
+tick_ms: 100
+calendar_start: "2024-01-01 00:00"
+
+schedule:
+  family: square_revert
+  sigma_f: 0.0003
+  mu: 0.0
+  mu_std: 0.0
+  sigma_dispersion: 0.0
+  persist_bars: 30
+
+market_makers: []
+
+# Baseline two-sided resting so close tracks F through each flip.
+resting:
+  count: 8
+  interval_ms: 100
+  arrivals_per_bar: 3.0
+  size_min: 1
+  size_max: 8
+  depth_bps: 6
+  cross_bps: 3
+  lag_steps: 0
+  side: both
+  target_noise_bps: 0.0
+  cancel_checks_per_bar: 20.0
+  cancel_bps: 8.0
+
+# Extra volume late in each plateau → vwap lags → close−vwap predicts the flip.
+phase_volume:
+  count: 1
+  interval_ms: 100
+  persist_bars: 30
+  active_frac: 0.5
+  arrivals_per_bar: 10.0
+  size_min: 8
+  size_max: 20
+  depth_bps: 4.0
+  lag_steps: 0
+
+book_burst:
+  count: 0
+
+informed:
+  count: 0
+
+noise:
+  count: 0
+
+retail:
+  count: 0

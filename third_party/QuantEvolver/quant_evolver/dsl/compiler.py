@@ -34,6 +34,7 @@ from typing import Tuple
 
 ALL_OPS = frozenset([
     "close", "open", "high", "low", "volume", "returns", "vwap",
+    "buy_orders", "sell_orders",
     "diff", "log_arr", "normalize", "ema_arr", "slice_arr",
     "add_arr", "sub_arr", "mul_arr", "div_arr",
     "ts_mean", "ts_std", "ts_max", "ts_min", "ts_sum",
@@ -137,7 +138,7 @@ class ExprCompiler:
         args = node.args
 
         # ── field accessors ──────────────────────────────────────────
-        if fn in ("close", "open", "high", "low", "volume"):
+        if fn in ("close", "open", "high", "low", "volume", "buy_orders", "sell_orders"):
             self._expect_arity(fn, args, 1)
             w = self._get_window(args, fn)
             var = self._new_var()
@@ -401,6 +402,20 @@ class BaseAlphaFactor(bt.Indicator):
     def get_volume_array(self, n):
         n = self._safe_n(n)
         return np.array([self.data.volume[-i] for i in range(n - 1, -1, -1)])
+
+    def get_buy_orders_array(self, n):
+        n = self._safe_n(n)
+        series = getattr(self.data, "buy_orders", None)
+        if series is None:
+            return np.zeros(n, dtype=float)
+        return np.array([series[-i] for i in range(n - 1, -1, -1)], dtype=float)
+
+    def get_sell_orders_array(self, n):
+        n = self._safe_n(n)
+        series = getattr(self.data, "sell_orders", None)
+        if series is None:
+            return np.zeros(n, dtype=float)
+        return np.array([series[-i] for i in range(n - 1, -1, -1)], dtype=float)
 
     def get_returns(self, n):
         closes = self.get_close_array(n + 1)

@@ -7,7 +7,9 @@ the price is formed only by bot order flow.
 
 The ground-truth target schedule is held by the engine but only handed out, through
 :meth:`EndogenousRoundEngine.target_view`, to :class:`synthmarket.bots.TargetTrader`.
-Every read is counted per account in ``schedule_reads``.
+Upcoming-jump book pressure is handed out through :meth:`pressure_view` only to
+:class:`synthmarket.bots.BookBurstTrader`. Every schedule read is counted per account
+in ``schedule_reads``.
 """
 
 from __future__ import annotations
@@ -33,9 +35,26 @@ class ScheduleView:
         return float(path[min(max(bar, 0), len(path) - 1)])
 
 
+class PressureView:
+    """Signed upcoming-jump pressure in force on bar ``bar`` (−1, 0, +1)."""
+
+    def __init__(self, engine: "EndogenousRoundEngine", account: str) -> None:
+        self._engine = engine
+        self._account = account
+
+    def value(self, symbol: str, bar: int) -> float:
+        eng = self._engine
+        eng.schedule_reads[self._account] += 1
+        path = eng._pressure.get(symbol)
+        if path is None:
+            return 0.0
+        return float(path[min(max(bar, 0), len(path) - 1)])
+
+
 class EndogenousRoundEngine(RoundEngine):
     def __init__(self, cfg: RoundConfig, teams: list[str] | None = None, sink=None, *,
                  bar_ms: int, schedule: dict[str, np.ndarray] | None = None,
+                 pressure: dict[str, np.ndarray] | None = None,
                  record_commands: bool = False) -> None:
         self._initial = {s: float(m.initial_price) for s, m in cfg.model.equities.items()}
         self.bar_ms = int(bar_ms)
@@ -43,6 +62,7 @@ class EndogenousRoundEngine(RoundEngine):
             raise ValueError("day_ms must be a multiple of bar_ms")
         self.n_bars = cfg.days * cfg.day_ms // self.bar_ms
         self._schedule = {s: np.asarray(p, dtype=float) for s, p in (schedule or {}).items()}
+        self._pressure = {s: np.asarray(p, dtype=float) for s, p in (pressure or {}).items()}
         self.schedule_reads: Counter = Counter()
         super().__init__(cfg, list(teams or []), sink)
         if not record_commands:
@@ -75,3 +95,10 @@ class EndogenousRoundEngine(RoundEngine):
         if not isinstance(bot, TargetTrader):
             raise PermissionError(f"{type(bot).__name__} may not read the target schedule")
         return ScheduleView(self, bot.ctx.account)
+
+    def pressure_view(self, bot) -> PressureView:
+        from .bots import BookBurstTrader
+
+        if not isinstance(bot, BookBurstTrader):
+            raise PermissionError(f"{type(bot).__name__} may not read book pressure")
+        return PressureView(self, bot.ctx.account)

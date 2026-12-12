@@ -1,0 +1,45 @@
+# SIMPLEST SINGLE-STOCK ALPHA: one symbol whose fair target F is a pure upward ramp
+# (fixed mu > 0, no target noise). Only RestingDriftTraders post never-cancelled limits
+# around F, so traded price tracks an always-rising target. Evaluation is single-asset
+# direction accuracy (sign of factor vs sign of forward return): any always-positive
+# factor scores ~100% once every forward return is positive.
+name: uwtc_resting_up
+seed: 1
+n_symbols: 1
+symbol_prefix: S
+price_min: 50.0
+price_max: 50.0
+days: 5
+bars_per_day: 1440
+bar_ms: 1000
+tick_ms: 100
+calendar_start: "2024-01-01 00:00"
+
+schedule:
+  family: ramp
+  sigma_f: 0.0
+  mu: 0.0005              # per-minute drift: ~1.5% per 30-min horizon (dominates microstructure)
+  mu_std: 0.0             # no cross-seed / cross-symbol sign flips — always up
+  sigma_dispersion: 0.0
+
+market_makers: []
+
+resting:
+  count: 4
+  interval_ms: 100
+  arrivals_per_bar: 0.5
+  size_min: 1
+  size_max: 10
+  depth_bps: 20
+  cross_bps: 10
+  lag_steps: 0
+  side: both
+
+informed:
+  count: 0
+
+noise:
+  count: 0
+
+retail:
+  count: 0

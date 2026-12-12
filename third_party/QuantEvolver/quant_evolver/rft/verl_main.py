@@ -12,10 +12,13 @@ from quant_evolver.utils.config import load_config
 
 
 def build_verl_config(rft: RFTConfig):
+    import verl
     from omegaconf import OmegaConf
 
+    # The bundled base predates the installed verl; its own defaults fill keys the base lacks.
+    verl_defaults = OmegaConf.load(Path(verl.__file__).resolve().parent / "trainer" / "config" / "ppo_trainer.yaml")
     base_path = Path(__file__).resolve().parents[2] / "configs" / "verl_ppo_trainer_base.yaml"
-    base = OmegaConf.load(base_path)
+    base = OmegaConf.merge(verl_defaults, OmegaConf.load(base_path))
     data_dir = rft.run_root_path / "pure_verl_data" / rft.experiment_name
     train_rows = rft.train_prompt_rows if rft.train_prompt_rows > 0 else rft.train_batch_size
     val_rows = rft.val_prompt_rows if rft.val_prompt_rows > 0 else rft.train_batch_size

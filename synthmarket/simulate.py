@@ -11,26 +11,31 @@ import numpy as np
 import pandas as pd
 
 from . import bots as _bots  # noqa: F401  (registers bot types)
-from .bars import minute_index, trades_to_bars
+from .bars import minute_index, trades_to_bars, commands_to_order_flow
 from .engine import EndogenousRoundEngine
-from .schedule import generate_schedule, initial_prices
+from .schedule import generate_pressure, generate_schedule, initial_prices, schedule_drift
 from .world import WorldConfig
 
 
-def build_schedules(world: WorldConfig, seed: int) -> tuple[dict[str, float], dict[str, np.ndarray]]:
+def build_schedules(world: WorldConfig, seed: int) -> tuple[dict[str, float], dict[str, np.ndarray], dict[str, np.ndarray]]:
     syms = world.symbol_list
     p0 = initial_prices(syms, seed, world.price_min, world.price_max)
     sched = {s: generate_schedule(world.schedule, p0[s], world.n_bars, seed, s) for s in syms}
-    return p0, sched
+    pressure = {s: generate_pressure(world.schedule, world.n_bars, seed, s) for s in syms}
+    return p0, sched, pressure
 
 
 def simulate_symbol(world: WorldConfig, seed: int, symbol: str, p0: float, schedule: np.ndarray,
-                    return_engine: bool = False) -> dict:
+                    pressure: np.ndarray | None = None, return_engine: bool = False) -> dict:
     """Simulate one symbol. Deterministic in (world, seed, symbol, schedule)."""
     t0 = time.perf_counter()
     c0 = time.process_time()
     cfg = world.round_config(symbol, p0, seed)
-    eng = EndogenousRoundEngine(cfg, bar_ms=world.bar_ms, schedule={symbol: schedule})
+    press = {symbol: pressure} if pressure is not None else {
+        symbol: generate_pressure(world.schedule, world.n_bars, seed, symbol)
+    }
+    eng = EndogenousRoundEngine(cfg, bar_ms=world.bar_ms, schedule={symbol: schedule},
+                               pressure=press, record_commands=True)
     eng.start()
     eng.run_to_end()
     invariants_ok = True
@@ -44,6 +49,11 @@ def simulate_symbol(world: WorldConfig, seed: int, symbol: str, p0: float, sched
     q = np.fromiter((tr["qty"] for tr in trades), dtype=np.int64, count=len(trades))
     bars = trades_to_bars(ts, px, q, n_bars=world.n_bars, bar_ms=world.bar_ms,
                           pre_open_ms=cfg.pre_open_ms, p0=p0)
+    flow = commands_to_order_flow(eng.exchange.command_log or [], symbol=symbol,
+                                  n_bars=world.n_bars, bar_ms=world.bar_ms,
+                                  pre_open_ms=cfg.pre_open_ms)
+    bars["buy_orders"] = flow["buy_orders"]
+    bars["sell_orders"] = flow["sell_orders"]
     kinds = {a: type(b).__name__ for a, b in eng.bots.by_account.items()}
     by_type: dict[str, int] = {}
     for tr in trades:
@@ -67,16 +77,16 @@ def simulate_symbol(world: WorldConfig, seed: int, symbol: str, p0: float, sched
 
 
 def _worker(args) -> dict:
-    world_json, seed, symbol, p0, schedule = args
+    world_json, seed, symbol, p0, schedule, pressure = args
     world = WorldConfig.model_validate_json(world_json)
-    return simulate_symbol(world, seed, symbol, p0, schedule)
+    return simulate_symbol(world, seed, symbol, p0, schedule, pressure=pressure)
 
 
 def run_world(world: WorldConfig, seed: int, workers: int | None = None) -> tuple[dict, dict, list[dict]]:
-    p0, sched = build_schedules(world, seed)
+    p0, sched, pressure = build_schedules(world, seed)
     syms = world.symbol_list
     workers = workers if workers is not None else (world.workers or min(len(syms), os.cpu_count() or 1))
-    tasks = [(world.model_dump_json(), seed, s, p0[s], sched[s]) for s in syms]
+    tasks = [(world.model_dump_json(), seed, s, p0[s], sched[s], pressure[s]) for s in syms]
     if workers <= 1:
         results = [_worker(t) for t in tasks]
     else:
@@ -106,10 +116,15 @@ def simulate_world(world_cfg: WorldConfig | str | Path, seed: int, out_dir: Path
     per_sym = {}
     for r in results:
         s = r["symbol"]
-        df = pd.DataFrame(r["bars"], index=idx)[["open", "high", "low", "close", "volume"]].astype(float)
+        cols = ["open", "high", "low", "close", "volume", "buy_orders", "sell_orders"]
+        df = pd.DataFrame(r["bars"], index=idx)[cols].astype(float)
         fair = sched[s].astype(float)
-        truth = pd.DataFrame({"fair": fair, "mispricing": np.log(fair) - np.log(df["close"].to_numpy())},
-                             index=idx)
+        truth = pd.DataFrame({
+            "fair": fair,
+            "mispricing": np.log(fair) - np.log(df["close"].to_numpy()),
+            "drift": schedule_drift(world.schedule, world.n_bars, seed, s),
+            "pressure": generate_pressure(world.schedule, world.n_bars, seed, s),
+        }, index=idx)
         df.to_parquet(out_dir / "data" / f"{s}_1m.parquet")
         truth.to_parquet(out_dir / "truth" / f"{s}_1m.parquet")
         per_sym[s] = {

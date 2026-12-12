@@ -36,6 +36,15 @@ def common_market_context(bar_minutes: int = 5, reward_kind: str = "direction", 
     if reward_kind in {"ic", "rank_ic"}:
         reward_desc = "time-series IC (Pearson correlation between factor values and future returns across time)." if reward_kind == "ic" else "time-series RankIC (Spearman correlation between factor ranks and future-return ranks across time)."
         eval_desc = f"factor_score predicts future_return over the next {horizon_bars} bars (~{horizon_min} minutes)."
+    elif reward_kind in {"return_pred", "return", "r2"}:
+        reward_desc = (
+            "calibrated return R² = 1 − SSE/SST after fitting ŷ = a + b·factor on the train window "
+            "(held-out R² is logged only)."
+        )
+        eval_desc = (
+            f"factor_score is linearly calibrated to the next-{horizon_bars}-bar "
+            f"(~{horizon_min} minute) percent price change (close[t+h]/close[t] − 1)."
+        )
     else:
         reward_desc = "direction_acc only; reward_score = (direction_acc - 0.5) * 200."
         eval_desc = "sign(factor_score) predicts the NEXT bar close direction."
@@ -123,7 +132,11 @@ def build_rft_messages(
     objective = (
         "multi-asset cross-sectional future-return ranking"
         if is_cross_sectional
-        else ("single-asset future-return forecasting" if reward_kind in {"ic", "rank_ic"} else "single-asset direction prediction")
+        else (
+            "single-asset future-return forecasting"
+            if reward_kind in {"ic", "rank_ic", "return_pred", "return", "r2"}
+            else "single-asset direction prediction"
+        )
     )
     system = f"""You are an expert quantitative factor researcher.
 Design one alpha factor for {objective}.
@@ -134,19 +147,61 @@ Design one alpha factor for {objective}.
 
 Good factors are non-trivial, numerically stable, have enough temporal variance, and use multi-timescale or price-volume structure.
 """
+    def _task_context_lines(
+        *,
+        include_seed_meta: bool,
+        seed_name: str,
+        family: str,
+        time_split: str,
+        start_date: str,
+        end_date: str,
+        scenario: str,
+        mutation_hints: list[str] | None,
+        hint_label: str,
+        default_hint: str,
+    ) -> str:
+        """Build Task context without inventing family/seed labels when callers left them blank.
+
+        Blind / hint-free configs should pass empty family, seed_name, and mutation_hints and a
+        neutral scenario (horizon + symbol only). Seeded sanity configs may still pass revealing
+        scenario/hint text — that mode is intentionally not blind.
+        """
+        lines: list[str] = []
+        if include_seed_meta and seed_name:
+            lines.append(f"- Seed name: {seed_name}")
+        if family:
+            label = "Seed family" if include_seed_meta else "Task family"
+            lines.append(f"- {label}: {family}")
+        if time_split or start_date or end_date:
+            window = f" ({start_date} to {end_date})" if start_date or end_date else ""
+            lines.append(f"- Time split: {time_split or 'default'}{window}")
+        if scenario:
+            lines.append(f"- Scenario variant: {scenario}")
+        hints = [h for h in (mutation_hints or []) if str(h).strip()]
+        if hints:
+            lines.append(f"- {hint_label}: {', '.join(hints)}")
+        elif include_seed_meta:
+            # seeded_ocd always needs a mutation instruction; keep a generic default.
+            lines.append(f"- {hint_label}: {default_hint}")
+        if not lines:
+            return ""
+        return "\nTask context:\n" + "\n".join(lines) + "\n"
+
     if mode == "seeded_ocd":
         if not seed_expr:
             raise ValueError("seeded_ocd requires seed_expr")
-        task_context = ""
-        if seed_name or family or time_split or start_date or end_date or scenario or mutation_hints:
-            task_context = f"""
-Task context:
-- Seed name: {seed_name or 'unnamed_seed'}
-- Seed family: {family or 'general'}
-- Time split: {time_split or 'default'} {f'({start_date} to {end_date})' if start_date or end_date else ''}
-- Scenario variant: {scenario or ('default cross-sectional RankIC' if is_cross_sectional else 'default single-asset next-bar direction')}
-- Mutation hints: {', '.join(mutation_hints or []) if mutation_hints else 'change structure, timescale, normalization, or interaction'}
-"""
+        task_context = _task_context_lines(
+            include_seed_meta=True,
+            seed_name=seed_name,
+            family=family,
+            time_split=time_split,
+            start_date=start_date,
+            end_date=end_date,
+            scenario=scenario,
+            mutation_hints=mutation_hints,
+            hint_label="Mutation hints",
+            default_hint="change structure, timescale, normalization, or interaction",
+        )
         user = f"""Do not think step by step. Do not output <think>. Output only one <expr>...</expr> line.
 
 You are given a seed factor generated by a strong model or previous search.
@@ -166,16 +221,22 @@ Output only the improved expression in <expr></expr> tags.
 /no_think
 """
     elif mode == "ocd":
-        task_context = ""
-        if family or time_split or start_date or end_date or scenario or mutation_hints:
-            task_context = f"""
-Task context:
-- Task family: {family or 'no_seed'}
-- Time split: {time_split or 'default'} {f'({start_date} to {end_date})' if start_date or end_date else ''}
-- Scenario variant: {scenario or ('default cross-sectional RankIC' if is_cross_sectional else 'default single-asset next-bar direction')}
-- Design hint: {', '.join(mutation_hints or []) if mutation_hints else 'from scratch; diversify operators, timescales, normalization, and price-volume interactions'}
-"""
-        single_asset_goal = "predict future returns with strong time-series correlation" if reward_kind in {"ic", "rank_ic"} else "predict next-bar direction"
+        task_context = _task_context_lines(
+            include_seed_meta=False,
+            seed_name=seed_name,
+            family=family,
+            time_split=time_split,
+            start_date=start_date,
+            end_date=end_date,
+            scenario=scenario,
+            mutation_hints=mutation_hints,
+            hint_label="Design hint",
+            default_hint="from scratch; diversify operators, timescales, normalization, and price-volume interactions",
+        )
+        if reward_kind in {"ic", "rank_ic", "return_pred", "return", "r2"}:
+            single_asset_goal = "predict future percent returns (calibrated score vs next-horizon price change)"
+        else:
+            single_asset_goal = "predict next-bar direction"
         user = f"""Do not think step by step. Do not output <think>.
 {task_context}
 Design a novel alpha factor from scratch using the DSL. Prefer multi-timescale, ratio-based, or nonlinear price-volume constructions that can {('rank assets by future returns' if is_cross_sectional else single_asset_goal)}. Output only <expr>...</expr>.

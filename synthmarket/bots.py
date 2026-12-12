@@ -167,12 +167,18 @@ class TargetTrader(Bot):
 
 
 class RestingDriftTrader(TargetTrader):
-    """Simplest price former: posts resting limit orders around its internal target and never cancels.
+    """Simplest price former: posts resting limit orders around its internal target.
 
     Arrives with probability ``arrivals_per_bar * interval_ms / bar_ms`` per tick and per symbol,
     picks a side, and posts a limit at ``F * (1 + u)`` (buy) or ``F * (1 - u)`` (sell) with
     ``u ~ U(-depth_bps, cross_bps) / 1e4``: most orders rest behind F, some reach through it and
     trade against older resting orders. With a drifting F this is the whole price process.
+
+    Optional (both off by default, which never cancels and sees F exactly):
+
+    * ``target_noise_bps``: each order is centred on ``F * exp(N(0, target_noise_bps) / 1e4)``.
+    * ``cancel_checks_per_bar`` / ``cancel_bps``: with probability ``cancel_checks_per_bar * interval_ms / bar_ms``
+      per tick and per symbol, cancel this bot's resting orders priced more than ``cancel_bps`` from the current F.
     """
 
     default_params = {
@@ -185,7 +191,20 @@ class RestingDriftTrader(TargetTrader):
         "cross_bps": 10.0,
         "lag_steps": 0,
         "side": "both",
+        "target_noise_bps": 0.0,
+        "cancel_checks_per_bar": 0.0,
+        "cancel_bps": 50.0,
     }
+
+    def on_round_start(self, ctx: BotContext) -> None:
+        super().on_round_start(ctx)
+        self.cancel_prob = self.p["cancel_checks_per_bar"] * self.interval_ms / ctx.engine.bar_ms
+
+    def _cancel_stale(self, ctx: BotContext, sym: str, f: float) -> None:
+        lim = self.p["cancel_bps"] / 1e4
+        for o in ctx.open_orders(sym):
+            if abs(o.price / f - 1.0) > lim:
+                ctx.cancel(o.order_id)
 
     def on_tick(self, ctx: BotContext) -> None:
         p = self.p
@@ -193,9 +212,15 @@ class RestingDriftTrader(TargetTrader):
         eng = ctx.engine
         t = ctx.tick
         for sym in self.symbols:
-            if not ctx.tradable(sym) or rng.random() >= self.prob:
+            if not ctx.tradable(sym):
+                continue
+            if self.cancel_prob > 0 and rng.random() < self.cancel_prob:
+                self._cancel_stale(ctx, sym, self.view.value(sym, eng.current_bar() - p["lag_steps"]) * 100.0)
+            if rng.random() >= self.prob:
                 continue
             f = self.view.value(sym, eng.current_bar() - p["lag_steps"]) * 100.0
+            if p["target_noise_bps"] > 0:
+                f *= math.exp(rng.gauss(0.0, p["target_noise_bps"]) / 1e4)
             u = rng.uniform(-p["depth_bps"], p["cross_bps"]) / 1e4
             buy = p["side"] == "buy" or (p["side"] == "both" and rng.random() < 0.5)
             qty = rng.randint(p["size_min"], p["size_max"])
@@ -205,6 +230,166 @@ class RestingDriftTrader(TargetTrader):
                 ctx.submit(sym, Side.SELL, qty, max(t, int(math.ceil(f * (1 - u) / t)) * t), "limit")
 
 
+class BookBurstTrader(TargetTrader):
+    """Flood one side of the book while upcoming-jump pressure is active.
+
+    Reads ``pressure_view`` for the planted sign (F is flat pre-jump, so
+    ``sign(F[b+1]-F[b])`` is zero). Modes:
+
+    * ``steady`` (default): block-open ``burst_orders`` + per-bar ``topup_orders``.
+    * ``impulse``: one huge dump at block open, then silence (spike flow).
+    * ``ramp``: per-bar count ``ramp_start + ramp_step * phase`` grows through the block.
+    """
+
+    default_params = {
+        "symbols": "equities",
+        "interval_ms": 100,
+        "persist_bars": 30,
+        "mode": "steady",
+        "burst_orders": 40,
+        "topup_orders": 8,
+        "ramp_start": 1,
+        "ramp_step": 2,
+        # Skip posts for phase < warmup_bars so 5-min bars that straddle a jump
+        # have ~zero book-burst flow (dropped from direction_acc) → near-ceiling detectability.
+        "warmup_bars": 0,
+        "size_min": 5,
+        "size_max": 15,
+        "depth_bps": 8.0,
+        "lag_steps": 0,
+    }
+
+    def on_round_start(self, ctx: BotContext) -> None:
+        from .engine import EndogenousRoundEngine
+        eng = ctx.engine
+        if not isinstance(eng, EndogenousRoundEngine):
+            raise TypeError(f"{type(self).__name__} requires EndogenousRoundEngine, got {type(eng).__name__}")
+        self.view = eng.target_view(self)
+        self.pressure = eng.pressure_view(self)
+        self.symbols = resolve_symbols(ctx, self.p["symbols"])
+        self._last_block = -1
+        self._last_bar = -1
+        self._buy_side = True
+
+    def _pressure_buy(self, ctx: BotContext, sym: str) -> bool:
+        eng = ctx.engine
+        return self.pressure.value(sym, eng.current_bar() - self.p["lag_steps"]) >= 0.0
+
+    def _post(self, ctx: BotContext, sym: str, buy: bool, n: int) -> None:
+        t = ctx.tick
+        f = self.view.value(sym, ctx.engine.current_bar() - self.p["lag_steps"]) * 100.0
+        for _ in range(max(0, n)):
+            u = ctx.rng.uniform(0.0, self.p["depth_bps"]) / 1e4
+            qty = ctx.rng.randint(self.p["size_min"], self.p["size_max"])
+            if buy:
+                px = max(t, int(math.floor(f * (1.0 - u) / t)) * t)
+                ctx.submit(sym, Side.BUY, qty, px, "limit")
+            else:
+                px = max(t, int(math.ceil(f * (1.0 + u) / t)) * t)
+                ctx.submit(sym, Side.SELL, qty, px, "limit")
+
+    def _orders_this_bar(self, phase: int, *, block_open: bool) -> int:
+        warmup = max(0, int(self.p.get("warmup_bars", 0)))
+        if int(phase) < warmup:
+            return 0
+        mode = str(self.p.get("mode", "steady")).lower()
+        if mode == "impulse":
+            # Fire once on the first postable bar of the block (phase == warmup).
+            return int(self.p["burst_orders"]) if int(phase) == warmup else 0
+        if mode == "ramp":
+            # Count from postable phase so the ramp still reaches a large imbalance.
+            adj = int(phase) - warmup
+            return max(0, int(self.p["ramp_start"]) + int(self.p["ramp_step"]) * adj)
+        if block_open or int(phase) == warmup:
+            return int(self.p["burst_orders"])
+        return int(self.p["topup_orders"])
+
+    def on_tick(self, ctx: BotContext) -> None:
+        eng = ctx.engine
+        bar = eng.current_bar()
+        H = max(1, int(self.p["persist_bars"]))
+        block = bar // H  # one upcoming-jump block per H bars
+        phase = bar % H
+        for sym in self.symbols:
+            if not ctx.tradable(sym):
+                continue
+            buy = self._pressure_buy(ctx, sym)
+            if block != self._last_block:
+                ctx.cancel_all(sym)
+                self._buy_side = buy
+                self._post(ctx, sym, self._buy_side, self._orders_this_bar(phase, block_open=True))
+            elif bar != self._last_bar:
+                if buy != self._buy_side:
+                    ctx.cancel_all(sym)
+                    self._buy_side = buy
+                    self._post(ctx, sym, self._buy_side, self._orders_this_bar(phase, block_open=True))
+                else:
+                    n = self._orders_this_bar(phase, block_open=False)
+                    if n > 0:
+                        self._post(ctx, sym, self._buy_side, n)
+        self._last_block = block
+        self._last_bar = bar
+
+
+class PhaseVolumeTrader(TargetTrader):
+    """Dump extra resting size in the last fraction of each H-bar plateau.
+
+    Makes DSL ``vwap(W)`` lag the current plateau (heavy volume still sits on the
+    previous level), so ``neg(close - vwap)`` is a stronger upcoming-flip signal than
+    equal-weight mean reversion.
+    """
+
+    default_params = {
+        "symbols": "equities",
+        "interval_ms": 100,
+        "persist_bars": 30,
+        "active_frac": 0.5,
+        "arrivals_per_bar": 8.0,
+        "size_min": 8,
+        "size_max": 20,
+        "depth_bps": 4.0,
+        "lag_steps": 0,
+    }
+
+    def on_round_start(self, ctx: BotContext) -> None:
+        from .engine import EndogenousRoundEngine
+        eng = ctx.engine
+        if not isinstance(eng, EndogenousRoundEngine):
+            raise TypeError(f"{type(self).__name__} requires EndogenousRoundEngine, got {type(eng).__name__}")
+        self.view = eng.target_view(self)
+        self.symbols = resolve_symbols(ctx, self.p["symbols"])
+        self._last_bar = -1
+
+    def on_tick(self, ctx: BotContext) -> None:
+        eng = ctx.engine
+        bar = eng.current_bar()
+        if bar == self._last_bar:
+            return
+        self._last_bar = bar
+        H = max(1, int(self.p["persist_bars"]))
+        phase = (bar % H) / H
+        if phase < 1.0 - float(self.p["active_frac"]):
+            return
+        # Poisson-ish count of extra prints this bar.
+        n = max(1, int(round(float(self.p["arrivals_per_bar"]))))
+        t = ctx.tick
+        for sym in self.symbols:
+            if not ctx.tradable(sym):
+                continue
+            f = self.view.value(sym, bar - self.p["lag_steps"]) * 100.0
+            for _ in range(n):
+                u = ctx.rng.uniform(0.0, self.p["depth_bps"]) / 1e4
+                qty = ctx.rng.randint(self.p["size_min"], self.p["size_max"])
+                if ctx.rng.random() < 0.5:
+                    px = max(t, int(math.floor(f * (1.0 - u) / t)) * t)
+                    ctx.submit(sym, Side.BUY, qty, px, "limit")
+                else:
+                    px = max(t, int(math.ceil(f * (1.0 + u) / t)) * t)
+                    ctx.submit(sym, Side.SELL, qty, px, "limit")
+
+
 BOT_TYPES.setdefault("flow_market_maker", FlowMarketMaker)
 BOT_TYPES.setdefault("target_trader", TargetTrader)
 BOT_TYPES.setdefault("resting_drift_trader", RestingDriftTrader)
+BOT_TYPES.setdefault("book_burst_trader", BookBurstTrader)
+BOT_TYPES.setdefault("phase_volume_trader", PhaseVolumeTrader)

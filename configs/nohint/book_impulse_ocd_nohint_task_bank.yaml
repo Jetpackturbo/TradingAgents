@@ -1,0 +1,57 @@
+metadata:
+  num_tasks: 4
+  symbol: S00
+  mode: ocd_nohint
+tasks:
+- id: no_seed__day_1
+  seed_id: ''
+  seed_name: ''
+  family: ''
+  seed_expr: ''
+  time_split: day_1
+  start_date: '2024-01-02'
+  end_date: '2024-01-03'
+  bar_minutes: 5
+  scenario: single-asset direction of the next 30-minute return on synthetic symbol
+    S00
+  mutation_hints: []
+  symbol: S00
+- id: no_seed__day_2
+  seed_id: ''
+  seed_name: ''
+  family: ''
+  seed_expr: ''
+  time_split: day_2
+  start_date: '2024-01-03'
+  end_date: '2024-01-04'
+  bar_minutes: 5
+  scenario: single-asset direction of the next 30-minute return on synthetic symbol
+    S00
+  mutation_hints: []
+  symbol: S00
+- id: no_seed__day_3
+  seed_id: ''
+  seed_name: ''
+  family: ''
+  seed_expr: ''
+  time_split: day_3
+  start_date: '2024-01-04'
+  end_date: '2024-01-05'
+  bar_minutes: 5
+  scenario: single-asset direction of the next 30-minute return on synthetic symbol
+    S00
+  mutation_hints: []
+  symbol: S00
+- id: no_seed__day_4
+  seed_id: ''
+  seed_name: ''
+  family: ''
+  seed_expr: ''
+  time_split: day_4
+  start_date: '2024-01-05'
+  end_date: '2024-01-06'
+  bar_minutes: 5
+  scenario: single-asset direction of the next 30-minute return on synthetic symbol
+    S00
+  mutation_hints: []
+  symbol: S00

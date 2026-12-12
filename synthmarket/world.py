@@ -53,6 +53,37 @@ class RestingSpec(_Strict):
     cross_bps: float = 10.0
     lag_steps: int = 0
     side: Literal["both", "buy", "sell"] = "both"
+    target_noise_bps: float = 0.0
+    cancel_checks_per_bar: float = 0.0
+    cancel_bps: float = 50.0
+
+
+class BookBurstSpec(_Strict):
+    count: int = 0
+    interval_ms: int = 100
+    persist_bars: int = 30
+    mode: Literal["steady", "impulse", "ramp"] = "steady"
+    burst_orders: int = 40
+    topup_orders: int = 8
+    ramp_start: int = 1
+    ramp_step: int = 2
+    warmup_bars: int = 0
+    size_min: int = 5
+    size_max: int = 15
+    depth_bps: float = 8.0
+    lag_steps: int = 0
+
+
+class PhaseVolumeSpec(_Strict):
+    count: int = 0
+    interval_ms: int = 100
+    persist_bars: int = 30
+    active_frac: float = 0.5
+    arrivals_per_bar: float = 8.0
+    size_min: int = 8
+    size_max: int = 20
+    depth_bps: float = 4.0
+    lag_steps: int = 0
 
 
 class NoiseSpec(_Strict):
@@ -92,6 +123,8 @@ class WorldConfig(_Strict):
     market_makers: list[MarketMakerSpec] = Field(default_factory=lambda: [MarketMakerSpec()])
     informed: InformedSpec = Field(default_factory=InformedSpec)
     resting: RestingSpec = Field(default_factory=RestingSpec)
+    book_burst: BookBurstSpec = Field(default_factory=BookBurstSpec)
+    phase_volume: PhaseVolumeSpec = Field(default_factory=PhaseVolumeSpec)
     noise: NoiseSpec = Field(default_factory=NoiseSpec)
     retail: RetailSpec = Field(default_factory=RetailSpec)
     extra_bots: list[dict[str, Any]] = Field(default_factory=list)
@@ -103,7 +136,8 @@ class WorldConfig(_Strict):
             raise ValueError("bar_ms must be a multiple of tick_ms")
         if self.symbols is not None and len(set(self.symbols)) != len(self.symbols):
             raise ValueError("duplicate symbols")
-        for b in (self.informed, self.resting, self.noise, self.retail):
+        for b in (self.informed, self.resting, self.book_burst, self.phase_volume,
+                  self.noise, self.retail):
             if b.count and b.interval_ms % self.tick_ms:
                 raise ValueError("bot interval_ms must be a multiple of tick_ms")
         return self
@@ -165,7 +199,27 @@ class WorldConfig(_Strict):
                 "symbols": "equities", "interval_ms": rs.interval_ms,
                 "arrivals_per_bar": rs.arrivals_per_bar, "size_min": rs.size_min, "size_max": rs.size_max,
                 "depth_bps": rs.depth_bps, "cross_bps": rs.cross_bps, "lag_steps": rs.lag_steps,
-                "side": rs.side}})
+                "side": rs.side, "target_noise_bps": rs.target_noise_bps,
+                "cancel_checks_per_bar": rs.cancel_checks_per_bar, "cancel_bps": rs.cancel_bps}})
+        bb = self.book_burst
+        if bb.count > 0:
+            bots.append({"name": "book_burst", "type": "book_burst_trader", "count": bb.count, "params": {
+                "symbols": "equities", "interval_ms": bb.interval_ms,
+                "persist_bars": bb.persist_bars, "mode": bb.mode,
+                "burst_orders": bb.burst_orders, "topup_orders": bb.topup_orders,
+                "ramp_start": bb.ramp_start, "ramp_step": bb.ramp_step,
+                "warmup_bars": bb.warmup_bars,
+                "size_min": bb.size_min, "size_max": bb.size_max,
+                "depth_bps": bb.depth_bps, "lag_steps": bb.lag_steps}})
+        pv = self.phase_volume
+        if pv.count > 0:
+            bots.append({"name": "phase_volume", "type": "phase_volume_trader", "count": pv.count,
+                         "params": {
+                             "symbols": "equities", "interval_ms": pv.interval_ms,
+                             "persist_bars": pv.persist_bars, "active_frac": pv.active_frac,
+                             "arrivals_per_bar": pv.arrivals_per_bar,
+                             "size_min": pv.size_min, "size_max": pv.size_max,
+                             "depth_bps": pv.depth_bps, "lag_steps": pv.lag_steps}})
         bots.extend(dict(b) for b in self.extra_bots)
         return bots
 

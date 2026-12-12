@@ -1,0 +1,51 @@
+# PURE MOMENTUM (single stock): fair target F is built so the next H-bar return equals the
+# previous H-bar return (schedule family momentum_persist, H = persist_bars = 30 one-min bars
+# = 30 minutes). RestingDriftTraders track F and CANCEL quotes that drift away from F so the
+# book (and traded close) follow the planted momentum. Matching-window momentum
+# sub(last(close(7)), first(close(7))) should hit ~100% direction_acc; always-long should NOT.
+name: uwtc_resting_mom
+seed: 1
+n_symbols: 1
+symbol_prefix: S
+price_min: 50.0
+price_max: 50.0
+days: 5
+bars_per_day: 1440
+bar_ms: 1000
+tick_ms: 100
+calendar_start: "2024-01-01 00:00"
+
+schedule:
+  family: momentum_persist
+  # |R| ~ max(sigma_f*sqrt(H), 50 bps) per 30m; one mid-path sign flip so always-long ≠ 100%.
+  sigma_f: 0.0003
+  mu: 0.0
+  mu_std: 0.0
+  sigma_dispersion: 0.0
+  persist_bars: 30        # 30 one-min bars = 6 five-min bars = evaluator horizon
+
+market_makers: []
+
+resting:
+  count: 12
+  interval_ms: 100
+  arrivals_per_bar: 5.0
+  size_min: 1
+  size_max: 10
+  depth_bps: 5
+  cross_bps: 3
+  lag_steps: 0
+  side: both
+  target_noise_bps: 0.0
+  # Aggressively cancel quotes far from F so traded close tracks the planted path.
+  cancel_checks_per_bar: 20.0
+  cancel_bps: 8.0
+
+informed:
+  count: 0
+
+noise:
+  count: 0
+
+retail:
+  count: 0

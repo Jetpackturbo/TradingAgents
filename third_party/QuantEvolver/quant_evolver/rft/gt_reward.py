@@ -15,7 +15,14 @@ import torch
 
 from quant_evolver.dsl.compiler import extract_expr
 
-EXTRA_KEYS = ("expr", "valid", "proxy", "proxy_se", "gold", "gold_se", "mispricing_corr")
+# proxy/gold remain the trainer contract; the extra metric keys are log-only (return-pred etc.).
+EXTRA_KEYS = (
+    "expr", "valid", "proxy", "proxy_se", "gold", "gold_se", "mispricing_corr",
+    "train_r2", "heldout_r2",
+    "train_spearman_r", "heldout_spearman_r",
+    "train_direction_acc", "heldout_direction_acc",
+    "ols_a", "ols_b",
+)
 
 _WORKER_EV = None
 
@@ -93,5 +100,12 @@ class GroundTruthReward:
             extra["gold"].append(float(out.get("gold", np.nan)) if ok else np.nan)
             extra["gold_se"].append(float(out.get("gold_se", np.nan)) if ok else np.nan)
             extra["mispricing_corr"].append(float(out.get("mispricing_corr", np.nan)) if ok else np.nan)
+            for k in (
+                "train_r2", "heldout_r2",
+                "train_spearman_r", "heldout_spearman_r",
+                "train_direction_acc", "heldout_direction_acc",
+                "ols_a", "ols_b",
+            ):
+                extra[k].append(float(out.get(k, np.nan)) if ok else np.nan)
         R[torch.arange(len(scores)), (rlen - 1).clamp(min=0)] = torch.tensor(scores, dtype=torch.float32)
         return {"reward_tensor": R, "reward_extra_info": extra} if return_dict else R

@@ -16,9 +16,14 @@ class _Ctx:
     low: np.ndarray
     volume: np.ndarray
     i: int
+    buy_orders: np.ndarray | None = None
+    sell_orders: np.ndarray | None = None
 
     def arr(self, name: str, n: int) -> np.ndarray:
         values = getattr(self, name)
+        if values is None:
+            n = max(1, min(int(n), self.i + 1))
+            return np.zeros(n, dtype=float)
         n = max(1, min(int(n), self.i + 1))
         return values[self.i - n + 1 : self.i + 1].astype(float)
 
@@ -63,7 +68,7 @@ class _Eval:
         raise ValueError(f"Unsupported DSL node: {ast.dump(node)}")
 
     def _call(self, fn: str, args: list, ctx: _Ctx):
-        if fn in ("close", "open", "high", "low", "volume"):
+        if fn in ("close", "open", "high", "low", "volume", "buy_orders", "sell_orders"):
             return ctx.arr(fn, int(args[0]))
         if fn == "returns":
             closes = ctx.arr("close", int(args[0]) + 1)
@@ -170,13 +175,20 @@ def evaluate_expr_series(expr: str, bars: pd.DataFrame, *, warmup_bars: int = 24
     missing = [c for c in required if c not in bars]
     if missing:
         raise ValueError(f"missing columns: {missing}")
-    df = bars[required].astype(float).replace([np.inf, -np.inf], np.nan).dropna()
+    cols = list(required)
+    for c in ("buy_orders", "sell_orders"):
+        if c in bars.columns:
+            cols.append(c)
+    df = bars[cols].astype(float).replace([np.inf, -np.inf], np.nan).dropna(subset=required)
     arrays = {c: df[c].to_numpy(dtype=float) for c in required}
+    buy = df["buy_orders"].to_numpy(dtype=float) if "buy_orders" in df.columns else None
+    sell = df["sell_orders"].to_numpy(dtype=float) if "sell_orders" in df.columns else None
     out = []
     idx = []
     start = max(0, int(warmup_bars) - 1)
     for i in range(start, len(df)):
-        ctx = _Ctx(arrays["close"], arrays["open"], arrays["high"], arrays["low"], arrays["volume"], i)
+        ctx = _Ctx(arrays["close"], arrays["open"], arrays["high"], arrays["low"], arrays["volume"], i,
+                   buy_orders=buy, sell_orders=sell)
         try:
             v = float(_safe_num(ev.eval_at(ctx)))
         except Exception:

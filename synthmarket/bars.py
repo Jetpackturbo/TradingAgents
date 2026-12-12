@@ -51,3 +51,30 @@ def trades_to_bars(ts_ms: np.ndarray, price_cents: np.ndarray, qty: np.ndarray, 
     lo[empty] = prev[empty]
     c = close
     return {"open": o, "high": h, "low": lo, "close": c, "volume": v}
+
+
+def commands_to_order_flow(commands: list[dict], *, symbol: str, n_bars: int, bar_ms: int,
+                           pre_open_ms: int, account_substr: str | None = "book_burst",
+                           ) -> dict[str, np.ndarray]:
+    """Count limit-order submissions per bar by side.
+
+    When ``account_substr`` is set (default ``book_burst``), only that bot's submits
+    are counted so quiet periods stay exactly zero and don't dilute the planted signal.
+    """
+    buy = np.zeros(n_bars, dtype=float)
+    sell = np.zeros(n_bars, dtype=float)
+    for cmd in commands:
+        if cmd.get("op") != "submit" or cmd.get("symbol") != symbol:
+            continue
+        if account_substr is not None and account_substr not in str(cmd.get("account", "")):
+            continue
+        ts = int(cmd.get("ts", 0))
+        u = ts - pre_open_ms
+        b = int(np.ceil(u / bar_ms) - 1) if bar_ms else 0
+        b = max(0, min(n_bars - 1, b))
+        side = str(cmd.get("side", "")).lower()
+        if side in ("buy", "b"):
+            buy[b] += 1.0
+        elif side in ("sell", "s"):
+            sell[b] += 1.0
+    return {"buy_orders": buy, "sell_orders": sell}

@@ -1,0 +1,77 @@
+# JOINT NOISELESS (single stock): order-book impulse (80%) + VWAP mean-reversion (20%).
+# Shares are of planted *signal variance* of H-bar log returns (schedule.impulse_var_share),
+# not bot counts. Impulse = pressure_blocks path + BookBurstTrader; VWAP = H/2-offset
+# square_revert path + PhaseVolumeTrader. idio_sigma=0.
+# Report per-component oracles (book_impulse, vwap_deviation) and combined multi-factor OLS.
+name: uwtc_resting_joint_impulse80_vwap20
+seed: 1
+n_symbols: 1
+symbol_prefix: S
+price_min: 50.0
+price_max: 50.0
+days: 5
+bars_per_day: 1440
+bar_ms: 1000
+tick_ms: 100
+calendar_start: "2024-01-01 00:00"
+
+schedule:
+  family: mixed_impulse_vwap
+  sigma_f: 0.0003
+  mu: 0.0
+  mu_std: 0.0
+  sigma_dispersion: 0.0
+  persist_bars: 30
+  sign_run: 1
+  idio_sigma: 0.0
+  impulse_var_share: 0.8
+  # omit vwap_phase_offset → H/2 inside generator
+
+market_makers: []
+
+resting:
+  count: 8
+  interval_ms: 100
+  arrivals_per_bar: 3.0
+  size_min: 1
+  size_max: 8
+  depth_bps: 6
+  cross_bps: 3
+  lag_steps: 0
+  side: both
+  target_noise_bps: 0.0
+  cancel_checks_per_bar: 20.0
+  cancel_bps: 8.0
+
+book_burst:
+  count: 1
+  interval_ms: 100
+  persist_bars: 30
+  mode: impulse
+  burst_orders: 220
+  topup_orders: 0
+  warmup_bars: 0
+  size_min: 5
+  size_max: 15
+  depth_bps: 8.0
+  lag_steps: 0
+
+phase_volume:
+  count: 1
+  interval_ms: 100
+  persist_bars: 30
+  active_frac: 0.5
+  arrivals_per_bar: 10.0
+  size_min: 8
+  size_max: 20
+  depth_bps: 4.0
+  lag_steps: 0
+
+informed:
+  count: 0
+
+noise:
+  count: 0
+
+retail:
+  count: 0

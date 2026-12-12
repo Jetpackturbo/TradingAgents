@@ -1,0 +1,62 @@
+# ONE-SIDED BOOK PRESSURE (single stock): upcoming-jump every H bars
+# (H=persist_bars=30 = evaluator horizon).
+# Between jumps F is flat; BookBurstTrader floods the side of the next jump.
+# At each multiple of H: F jumps ~50bps+ with sign s.
+# Past returns / VWAP stay uninformative; only buy−sell order flow predicts the jump.
+# Oracle: sub(last(buy_orders(1)), last(sell_orders(1))).
+name: uwtc_resting_book
+seed: 1
+n_symbols: 1
+symbol_prefix: S
+price_min: 50.0
+price_max: 50.0
+days: 5
+bars_per_day: 1440
+bar_ms: 1000
+tick_ms: 100
+calendar_start: "2024-01-01 00:00"
+
+schedule:
+  family: pressure_blocks
+  sigma_f: 0.0003
+  mu: 0.0
+  mu_std: 0.0
+  sigma_dispersion: 0.0
+  persist_bars: 30          # H = 30-min horizon; jump at end of each active half
+
+market_makers: []
+
+# Light two-sided resting so mid tracks F after each jump; cancels keep the book centered.
+resting:
+  count: 8
+  interval_ms: 100
+  arrivals_per_bar: 3.0
+  size_min: 1
+  size_max: 8
+  depth_bps: 6
+  cross_bps: 3
+  lag_steps: 0
+  side: both
+  target_noise_bps: 0.0
+  cancel_checks_per_bar: 20.0
+  cancel_bps: 8.0
+
+book_burst:
+  count: 1
+  interval_ms: 100
+  persist_bars: 30
+  burst_orders: 40
+  topup_orders: 10
+  size_min: 5
+  size_max: 15
+  depth_bps: 8.0
+  lag_steps: 0
+
+informed:
+  count: 0
+
+noise:
+  count: 0
+
+retail:
+  count: 0
