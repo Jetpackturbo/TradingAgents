@@ -68,6 +68,7 @@ def build_verl_config(rft: RFTConfig):
                 "use_kl_loss": True,
                 "kl_loss_coef": 0.001,
                 "kl_loss_type": "low_var_kl",
+                # Overridable via rft.extra_overrides (e.g. actor_rollout_ref.actor.entropy_coeff=0.01).
                 "entropy_coeff": 0,
                 "optim": {"lr": float(rft.lr)},
                 "fsdp_config": {"param_offload": False, "optimizer_offload": True},
@@ -169,6 +170,12 @@ def build_reward_fn(rft: RFTConfig, tokenizer):
 
         return GroundTruthReward(tokenizer, load_evaluator(rft.reward_evaluator, dict(rft.reward_kwargs)),
                                  workers=rft.reward_workers)
+    # Diversity variant (baseline ground_truth path unchanged): train R² + marginal R² vs archive.
+    if rft.reward_impl == "marginal_r2":
+        from synth_eval.marginal_r2 import build_marginal_r2_reward
+
+        kw = dict(rft.reward_kwargs)
+        return build_marginal_r2_reward(tokenizer, workers=rft.reward_workers, **kw)
     if rft.reward_impl != "quant_evolver":
         raise ValueError(f"unknown reward_impl {rft.reward_impl!r}")
     return QuantRewardBridge(

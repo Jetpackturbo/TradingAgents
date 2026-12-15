@@ -69,6 +69,19 @@ def main() -> None:
     ap.add_argument("--project-name", default="trading_agents_nohint")
     ap.add_argument("--reward", choices=["return_pred", "direction"], default="return_pred",
                     help="return_pred = train-OLS R² (1−SSE/SST); direction = sign accuracy")
+    ap.add_argument(
+        "--reward-impl",
+        choices=["ground_truth", "marginal_r2"],
+        default="ground_truth",
+        help="ground_truth = baseline proxy=train R²; marginal_r2 = diversity variant "
+             "(blend of standalone train R² and incremental multi-factor archive R²)",
+    )
+    ap.add_argument("--temperature", type=float, default=1.0)
+    ap.add_argument("--entropy-coeff", type=float, default=0.0,
+                    help="Passed as actor_rollout_ref.actor.entropy_coeff override (0 = baseline)")
+    ap.add_argument("--marginal-alpha", type=float, default=0.7,
+                    help="Weight on marginal R² in blended reward (only for --reward-impl marginal_r2)")
+    ap.add_argument("--archive-max-size", type=int, default=8)
     args = ap.parse_args()
 
     world = Path(args.world_dir).resolve()
@@ -103,6 +116,24 @@ def main() -> None:
     overrides = [f"data.seed={args.seed}"]
     if args.ray_cpus:
         overrides.append(f"ray_init.num_cpus={args.ray_cpus}")
+    if args.entropy_coeff and float(args.entropy_coeff) != 0.0:
+        overrides.append(f"actor_rollout_ref.actor.entropy_coeff={float(args.entropy_coeff)}")
+    reward_kwargs = {
+        "train_dir": str(world / "train"),
+        "gold_dirs": [str(g) for g in golds],
+        "symbol": symbol,
+        "bar_minutes": 5,
+        "horizon_bars": 6,
+        "warmup_days": 1.0,
+        "n_boot": 200,
+    }
+    if args.reward_impl == "marginal_r2":
+        reward_kwargs.update({
+            "alpha": float(args.marginal_alpha),
+            "archive_max_size": int(args.archive_max_size),
+            "admit_min_r2": 0.05,
+            "admit_max_corr": 0.92,
+        })
     rft = {
         "backend": "pure_verl",
         "mode": "ocd",
@@ -111,18 +142,10 @@ def main() -> None:
         "bar_minutes": 5,
         "horizon_bars": 6,
         "data_dir": str(world / "train" / "data"),
-        "reward_impl": "ground_truth",
+        "reward_impl": args.reward_impl,
         "reward_evaluator": reward_evaluator,
-        "reward_kwargs": {
-            "train_dir": str(world / "train"),
-            "gold_dirs": [str(g) for g in golds],
-            "symbol": symbol,
-            "bar_minutes": 5,
-            "horizon_bars": 6,
-            "warmup_days": 1.0,
-            "n_boot": 200,
-        },
-        "reward_workers": args.reward_workers,
+        "reward_kwargs": reward_kwargs,
+        "reward_workers": args.reward_workers if args.reward_impl == "ground_truth" else 1,
         "experiment_name": run.name,
         "project_name": args.project_name,
         "output_dir": str(run / "generated_factors"),
@@ -143,7 +166,7 @@ def main() -> None:
         "max_response_length": 256,
         "max_model_len": 4096,
         "gpu_memory_utilization": 0.6,
-        "temperature": 1.0,
+        "temperature": float(args.temperature),
         "lr": args.lr,
         "relative_reward": False,
         "diversity_reward": False,
